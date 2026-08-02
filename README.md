@@ -17,10 +17,9 @@ Aplikasi ini mengintegrasikan standar medis **Ambang Batas WHO (World Health Org
 
 ## 🌟 Fitur Utama (Enterprise & Clinical Grade)
 
-1. 🔐 **Sistem Autentikasi Multi-Role (RBAC)**
-   * **Dokter Klinis**: Akses penuh ke diagnosis, verifikasi klinis, dan cetak laporan resmi.
-   * **Analis Laboratorium**: Akses ke eksplorasi data, pelatihan model AI, dan prediksi massal.
-   * **Mahasiswa / Peneliti**: Akses simulasi untuk pembelajaran dan analisis metrik AI.
+1. 🔐 **Sistem Autentikasi Role-Based Access Control (RBAC)**
+   * **Admin Sistem**: Akses penuh ke seluruh fitur (Eksplorasi Data, Pelatihan Model AI, Hyperparameter Grid Search, Dashboard Hasil, dan Prediksi).
+   * **Tenaga Medis**: Akses klinis terfokus (Pemeriksaan Pasien Tunggal, Prediksi Massal via File, Validasi Klinis, dan Unduh Laporan Medis).
 
 2. 📊 **Eksplorasi Data & Imputasi Otomatis (Data Explorer)**
    * Visualisasi interaktif distribusi parameter darah (Hb, MCV, MCH, MCHC, RBC, PCV).
@@ -88,11 +87,10 @@ Aplikasi ini mengintegrasikan standar medis **Ambang Batas WHO (World Health Org
 
 ## 📋 Akun Demo (Default Login)
 Saat aplikasi pertama kali dijalankan, sistem akan otomatis membuat akun default berikut:
-| Username | Password | Role / Peran |
-| :--- | :--- | :--- |
-| `dr_budi` | `dokter123` | Dokter Klinis |
-| `lab_siti` | `analis123` | Analis Laboratorium |
-| `mahasiswa1` | `mhs123` | Mahasiswa / Peneliti |
+| Username | Password | Role / Peran | Hak Akses |
+| :--- | :--- | :--- | :--- |
+| `admin` | `admin123` | Admin Sistem | Akses Penuh (Training + Grid Search + Predict) |
+| `medis` | `medis123` | Tenaga Medis | Akses Klinis (Pemeriksaan Pasien & Prediksi Massal) |
 
 ---
 

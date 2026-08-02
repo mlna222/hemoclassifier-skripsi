@@ -1,6 +1,6 @@
 """
 SQLite database helper for the Hemoglobin Classification app.
-Manages datasets metadata, training runs, and grid search results.
+Manages datasets metadata, training runs, grid search results, and clinical predictions.
 """
 
 import sqlite3
@@ -22,7 +22,7 @@ def get_connection():
 _DB_INITIALIZED = False
 
 def init_db():
-    """Create all tables if they don't exist."""
+    """Create all tables if they don't exist and migrate columns."""
     global _DB_INITIALIZED
     if _DB_INITIALIZED:
         return
@@ -51,14 +51,26 @@ def init_db():
             precision_score REAL,
             recall REAL,
             f1 REAL,
+            gmean REAL,
             roc_auc REAL,
             confusion_matrix TEXT,
             classification_report TEXT,
+            subgroup_metrics TEXT,
             test_size REAL,
             random_state INTEGER,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+
+    # Attempt migration if columns missing in existing table
+    try:
+        cursor.execute("ALTER TABLE training_runs ADD COLUMN gmean REAL")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE training_runs ADD COLUMN subgroup_metrics TEXT")
+    except Exception:
+        pass
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS grid_search_runs (
@@ -138,10 +150,10 @@ def save_training_run(algorithm, params, metrics, test_size, random_state):
     """Save a training run with its metrics."""
     conn = get_connection()
     conn.execute(
-        """INSERT INTO training_runs
-           (algorithm, params, accuracy, precision_score, recall, f1, roc_auc,
-            confusion_matrix, classification_report, test_size, random_state)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        """INSERT INTO training_runs 
+           (algorithm, params, accuracy, precision_score, recall, f1, gmean, roc_auc,
+            confusion_matrix, classification_report, subgroup_metrics, test_size, random_state)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             algorithm,
             json.dumps(params),
@@ -149,9 +161,11 @@ def save_training_run(algorithm, params, metrics, test_size, random_state):
             metrics.get("precision"),
             metrics.get("recall"),
             metrics.get("f1"),
+            metrics.get("gmean"),
             metrics.get("roc_auc"),
             json.dumps(metrics.get("confusion_matrix", [])),
             metrics.get("classification_report", ""),
+            json.dumps(metrics.get("subgroup_metrics", [])),
             test_size,
             random_state,
         )
@@ -172,7 +186,7 @@ def get_best_training_run():
     """Get the training run with the highest accuracy."""
     conn = get_connection()
     row = conn.execute(
-        "SELECT * FROM training_runs ORDER BY accuracy DESC LIMIT 1"
+        "SELECT * FROM training_runs ORDER BY f1 DESC LIMIT 1"
     ).fetchone()
     conn.close()
     return dict(row) if row else None
@@ -185,7 +199,7 @@ def save_grid_search_run(algorithm, param_grid, best_params, best_score,
     """Save a grid search run."""
     conn = get_connection()
     conn.execute(
-        """INSERT INTO grid_search_runs
+        """INSERT INTO grid_search_runs 
            (algorithm, param_grid, best_params, best_score, cv_results,
             scoring_metric, cv_folds, total_fits, search_time)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
@@ -235,7 +249,7 @@ def clear_all_runs():
 
 
 def get_run_counts():
-    """Get counts of training runs and grid search runs."""
+    """Get counts of training runs, grid search runs, and clinical predictions."""
     conn = get_connection()
     train_count = conn.execute("SELECT COUNT(*) FROM training_runs").fetchone()[0]
     gs_count = conn.execute("SELECT COUNT(*) FROM grid_search_runs").fetchone()[0]

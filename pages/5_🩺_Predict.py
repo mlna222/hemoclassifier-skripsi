@@ -44,7 +44,8 @@ if not has_model:
         df = get_cached_dataset()
 
         target_col = "classification"
-        X_train, X_test, y_train, y_test, le, feature_names = prepare_data(
+        (X_train, X_test, y_train, y_test,
+         gender_train, gender_test, le, feature_names) = prepare_data(
             df, target_col, test_size=0.2, random_state=42
         )
 
@@ -255,8 +256,8 @@ if has_model:
                 fig_prob = plot_probability_distribution(p_probas, p_classes)
                 st.plotly_chart(fig_prob, use_container_width=True)
 
-            # ─── 4. Validasi Dokter (*Human-in-the-Loop*) ─────────────
-            st.markdown("### ✍️ Validasi & Persetujuan Medis (*Human-in-the-Loop*)")
+            # ─── 4. Validasi & Verifikasi Klinis (*Human-in-the-Loop*) ─
+            st.markdown("### ✍️ Validasi & Persetujuan Klinis (*Human-in-the-Loop*)")
             st.markdown("""
             <div style="background:rgba(0,180,216,0.1); border-left:4px solid #00B4D8; padding:1rem; border-radius:4px; margin-bottom:1rem;">
                 <small style="color:#e2e8f0;">⚖️ <strong>Catatan Medis & Legal:</strong> Sistem AI berfungsi sebagai Clinical Decision Support System (CDSS). Keputusan diagnosis akhir dan tindakan medis tetap berada di bawah tanggung jawab tenaga medis profesional.</small>
@@ -709,7 +710,7 @@ if has_model:
                         st.markdown("#### ⚠️ Pasien yang Memerlukan Perhatian Klinis")
                         st.markdown(f"""
                         <div style="background:rgba(239,68,68,0.1); border-left:4px solid #EF4444; padding:1rem; border-radius:4px; margin-bottom:1rem;">
-                            <small style="color:#e2e8f0;">🩺 <strong>Ditemukan {abnormal_count} pasien</strong> dengan status <strong>tidak normal</strong> (Anemia/Polisitemia). Disarankan untuk dilakukan pemeriksaan lanjutan oleh dokter spesialis.</small>
+                            <small style="color:#e2e8f0;">🩺 <strong>Ditemukan {abnormal_count} pasien</strong> dengan status <strong>tidak normal</strong> (Anemia/Polisitemia). Disarankan untuk dilakukan pemeriksaan lanjutan dan konfirmasi oleh tenaga medis.</small>
                         </div>
                         """, unsafe_allow_html=True)
 

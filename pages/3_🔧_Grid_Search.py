@@ -11,10 +11,12 @@ import os, sys, json
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from utils import (inject_custom_css, page_header, display_metrics_row,
                    style_plotly_fig, COLORS, plot_cv_results_heatmap,
-                   plot_confusion_matrix)
+                   plot_confusion_matrix, plot_multiclass_roc_curve,
+                   plot_feature_importance)
 from database import init_db, save_grid_search_run
 from models import (CLASSIFIERS, PARAM_GRIDS, SCORING_OPTIONS,
-                    prepare_data, run_grid_search, get_param_grid_options)
+                    prepare_data, run_grid_search, get_param_grid_options,
+                    compute_gmean, compute_roc_multiclass)
 from seed_data import OUTPUT_FILE, generate_dataset, get_cached_dataset
 from auth import check_admin, show_sidebar_user_info
 import plotly.express as px
@@ -125,13 +127,17 @@ if run_button:
     if not valid:
         st.error("All parameter fields must have at least one value selected.")
     else:
-        X_train, X_test, y_train, y_test, le, feature_names = prepare_data(
+        (X_train, X_test,
+         y_train, y_test,
+         gender_train, gender_test,
+         le, feature_names) = prepare_data(
             df, target_col, test_size=test_size, random_state=42
         )
 
         with st.spinner(f"🔧 Running Grid Search for {algorithm}... ({total_fits} fits)"):
             gs_results = run_grid_search(
                 algorithm, X_train, y_train,
+                X_test=X_test, y_test=y_test,
                 param_grid=param_grid,
                 cv_folds=cv_folds,
                 scoring=scoring,
@@ -273,15 +279,44 @@ if "gs_results" in st.session_state:
         prec = precision_score(y_test, y_pred, average="macro", zero_division=0)
         rec = recall_score(y_test, y_pred, average="macro", zero_division=0)
         f1 = f1_score(y_test, y_pred, average="macro", zero_division=0)
+        gmean = compute_gmean(y_test, y_pred)
+
+        # Overfitting Gap Analysis
+        if "gap_analysis" in gs:
+            gap_info = gs["gap_analysis"]
+            gap_val = gap_info.get("gap", 0)
+            if gap_val <= 0.05:
+                st.success(f"🟢 **Analisis Overfitting**: Gap Train-CV sangat rendah (**{gap_val:.4f}**). Model memiliki generalisasi optimal.")
+            elif gap_val <= 0.10:
+                st.warning(f"🟡 **Analisis Overfitting**: Gap Train-CV sedang (**{gap_val:.4f}**). Model cukup baik namun perlu dipantau pada validasi eksternal.")
+            else:
+                st.error(f"🔴 **Analisis Overfitting**: Gap Train-CV tinggi (**{gap_val:.4f}**). Model berpotensi overfit pada data latih.")
 
         display_metrics_row({
             "Accuracy": acc, "Precision": prec,
             "Recall": rec, "F1 Score": f1,
+            "G-Mean": gmean,
         })
 
-        cm = confusion_matrix(y_test, y_pred)
-        fig_cm = plot_confusion_matrix(cm, [str(c) for c in le.classes_])
-        st.plotly_chart(fig_cm, use_container_width=True)
+        eval_col1, eval_col2 = st.columns(2)
+        with eval_col1:
+            cm = confusion_matrix(y_test, y_pred)
+            fig_cm = plot_confusion_matrix(cm, [str(c) for c in le.classes_])
+            st.plotly_chart(fig_cm, use_container_width=True)
+
+        with eval_col2:
+            roc_data, macro_auc = compute_roc_multiclass(best_estimator, X_test, y_test, [str(c) for c in le.classes_])
+            if roc_data:
+                fig_roc = plot_multiclass_roc_curve(roc_data, macro_auc)
+                st.plotly_chart(fig_roc, use_container_width=True)
+
+        # Feature Importance with percentages if supported
+        classifier_step = best_estimator.named_steps.get("classifier", best_estimator)
+        if hasattr(classifier_step, "feature_importances_"):
+            st.markdown("#### 🔍 Kontribusi Fitur Model Hasil Optimasi")
+            feat_names = st.session_state.get("gs_feature_names", [f"Feature {i}" for i in range(X_test.shape[1])])
+            fig_imp = plot_feature_importance(classifier_step.feature_importances_, feat_names)
+            st.plotly_chart(fig_imp, use_container_width=True)
 
         # Save best model in session
         st.session_state["best_model"] = best_estimator
@@ -289,7 +324,7 @@ if "gs_results" in st.session_state:
         st.session_state["label_encoder"] = le
         st.session_state["feature_names"] = st.session_state.get("gs_feature_names", [])
 
-        st.success(f"✅ Best model saved: **{algo}** — Test F1-Macro: **{f1:.4f}** (Accuracy: **{acc:.4f}**)")
+        st.success(f"✅ Best model saved: **{algo}** — Test F1-Macro: **{f1:.4f}** (Accuracy: **{acc:.4f}**, G-Mean: **{gmean:.4f}**)")
 
 else:
     st.markdown("""

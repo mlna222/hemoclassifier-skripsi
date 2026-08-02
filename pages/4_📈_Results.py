@@ -13,7 +13,7 @@ import plotly.graph_objects as go
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from utils import (inject_custom_css, page_header, style_plotly_fig,
-                   COLORS, plot_metrics_comparison)
+                   COLORS, plot_metrics_comparison, plot_subgroup_comparison)
 from database import init_db, get_all_training_runs, get_all_grid_search_runs, clear_all_runs
 from auth import check_auth, show_sidebar_user_info
 
@@ -25,7 +25,7 @@ inject_custom_css()
 check_auth()
 show_sidebar_user_info()
 
-page_header("📈 Results Dashboard", "Review historical training and grid search results from the database")
+page_header("📈 Results Dashboard", "Review historical training, G-Mean, fairness subgroup analyses, and grid search optimizations from SQLite")
 
 # ─── Load Data from SQLite ────────────────────────────────────────
 
@@ -63,7 +63,7 @@ with tab_training:
 
         # Display columns
         display_cols = ["id", "algorithm", "accuracy", "precision_score", "recall", "f1",
-                        "roc_auc", "test_size", "created_at"]
+                        "gmean", "roc_auc", "test_size", "created_at"]
         available = [c for c in display_cols if c in runs_df.columns]
 
         st.markdown("#### All Training Runs")
@@ -71,11 +71,12 @@ with tab_training:
             runs_df[available].style.format({
                 "accuracy": "{:.4f}", "precision_score": "{:.4f}",
                 "recall": "{:.4f}", "f1": "{:.4f}",
-            }).background_gradient(
-                subset=["accuracy"], cmap="YlGnBu"
+                "gmean": "{:.4f}", "roc_auc": "{:.4f}",
+            }, na_rep="—").background_gradient(
+                subset=["accuracy", "f1"] if "f1" in runs_df.columns else ["accuracy"], cmap="YlGnBu"
             ),
             use_container_width=True,
-            height=400,
+            height=320,
         )
 
         # ─── Comparison Charts ────────────────────────────────────
@@ -95,8 +96,8 @@ with tab_training:
             st.plotly_chart(fig_f1, use_container_width=True)
 
         # Radar chart
-        st.markdown("#### 🕸️ Multi-Metric Radar")
-        metrics_for_radar = ["accuracy", "precision_score", "recall", "f1"]
+        st.markdown("#### 🕸️ Multi-Metric Radar (Accuracy, Precision, Recall, F1, G-Mean)")
+        metrics_for_radar = ["accuracy", "precision_score", "recall", "f1", "gmean"]
         avail_metrics = [m for m in metrics_for_radar if m in best_per_algo.columns]
 
         if avail_metrics:
@@ -123,7 +124,44 @@ with tab_training:
                 title="Model Performance Radar",
                 showlegend=True,
             )
-            st.plotly_chart(style_plotly_fig(fig_radar, 500), use_container_width=True)
+            st.plotly_chart(style_plotly_fig(fig_radar, 450), use_container_width=True)
+
+        # ─── Detailed Run Inspector ──────────────────────────────
+        st.markdown("#### 🔍 Historical Run Deep Dive & Fairness Subgroup Review")
+        selected_run_id = st.selectbox(
+            "Select Run ID to Inspect:",
+            options=runs_df["id"].tolist(),
+            format_func=lambda x: f"Run #{x} - {runs_df.loc[runs_df['id'] == x, 'algorithm'].values[0]} ({runs_df.loc[runs_df['id'] == x, 'created_at'].values[0]})"
+        )
+        
+        if selected_run_id:
+            sel_run = runs_df[runs_df["id"] == selected_run_id].iloc[0]
+            with st.expander(f"Detailed Analysis for Run #{selected_run_id}", expanded=True):
+                sub_c1, sub_c2 = st.columns(2)
+                with sub_c1:
+                    st.markdown("**Hyperparameters:**")
+                    try:
+                        params_obj = json.loads(sel_run["params"]) if isinstance(sel_run["params"], str) else sel_run["params"]
+                        st.json(params_obj)
+                    except Exception:
+                        st.write(sel_run.get("params", "N/A"))
+                
+                with sub_c2:
+                    st.markdown("**Classification Report:**")
+                    st.code(sel_run.get("classification_report", "N/A"), language="text")
+                
+                # Check subgroup metrics
+                if "subgroup_metrics" in sel_run and pd.notna(sel_run["subgroup_metrics"]):
+                    try:
+                        sg_data = json.loads(sel_run["subgroup_metrics"]) if isinstance(sel_run["subgroup_metrics"], str) else sel_run["subgroup_metrics"]
+                        if sg_data and isinstance(sg_data, list):
+                            st.markdown("##### 👥 Subgroup Fairness Metrics")
+                            sg_df = pd.DataFrame(sg_data)
+                            st.dataframe(sg_df, use_container_width=True)
+                            fig_sg = plot_subgroup_comparison(sg_df)
+                            st.plotly_chart(fig_sg, use_container_width=True)
+                    except Exception:
+                        pass
 
     else:
         st.markdown("""
@@ -142,7 +180,7 @@ with tab_gs:
 
         for run in gs_runs:
             with st.expander(
-                f"🔧 {run['algorithm']} — Score: {run['best_score']:.4f} — {run['created_at']}",
+                f"🔧 {run['algorithm']} — Best Score: {run['best_score']:.4f} — ({run['created_at']})",
                 expanded=False
             ):
                 col1, col2, col3, col4 = st.columns(4)

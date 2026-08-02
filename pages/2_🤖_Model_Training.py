@@ -10,7 +10,8 @@ import os, sys, json
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from utils import (inject_custom_css, page_header, display_metrics_row,
-                   plot_confusion_matrix, plot_feature_importance, style_plotly_fig, COLORS)
+                   plot_confusion_matrix, plot_feature_importance, plot_multiclass_roc_curve,
+                   plot_subgroup_comparison, style_plotly_fig, COLORS)
 from database import init_db, save_training_run
 from models import CLASSIFIERS, DEFAULT_PARAMS, prepare_data, train_and_evaluate
 from seed_data import OUTPUT_FILE, generate_dataset, get_cached_dataset
@@ -24,7 +25,7 @@ inject_custom_css()
 check_admin()
 show_sidebar_user_info()
 
-page_header("🤖 Model Training", "Train classifiers and evaluate performance metrics")
+page_header("🤖 Model Training", "Latih model Random Forest eritrosit dan evaluasi metrik klinis lengkap (Akurasi, F1-Macro, G-Mean, ROC-AUC, dan Subgrup Gender)")
 
 # ─── Load Data ────────────────────────────────────────────────────
 
@@ -65,8 +66,11 @@ if selected_models:
     train_button = st.button("🚀 Train Selected Models", use_container_width=True, type="primary")
 
     if train_button:
-        # Prepare data
-        X_train, X_test, y_train, y_test, le, feature_names = prepare_data(
+        # Prepare data (unpack all 8 values)
+        (X_train, X_test,
+         y_train, y_test,
+         gender_train, gender_test,
+         le, feature_names) = prepare_data(
             df, target_col, test_size=test_size, random_state=random_state
         )
 
@@ -80,7 +84,9 @@ if selected_models:
             )
 
             metrics, pipeline = train_and_evaluate(
-                model_name, X_train, X_test, y_train, y_test, le
+                model_name, X_train, X_test, y_train, y_test, le,
+                gender_test=gender_test, feature_names=feature_names,
+                params=DEFAULT_PARAMS.get(model_name)
             )
             results[model_name] = {"metrics": metrics, "pipeline": pipeline}
 
@@ -115,6 +121,7 @@ if selected_models:
                 "Precision": m["precision"],
                 "Recall": m["recall"],
                 "F1 Score": m["f1"],
+                "G-Mean": m.get("gmean", "N/A"),
                 "ROC-AUC": m.get("roc_auc", "N/A"),
                 "Train Time (s)": round(m["train_time"], 3),
             })
@@ -123,20 +130,21 @@ if selected_models:
         # Highlight best
         st.dataframe(
             summary_df.style.highlight_max(
-                subset=["Accuracy", "Precision", "Recall", "F1 Score"],
+                subset=["Accuracy", "Precision", "Recall", "F1 Score", "G-Mean"],
                 color="rgba(0,180,216,0.2)",
             ).format({
                 "Accuracy": "{:.4f}", "Precision": "{:.4f}",
                 "Recall": "{:.4f}", "F1 Score": "{:.4f}",
+                "G-Mean": "{:.4f}", "ROC-AUC": "{:.4f}",
                 "Train Time (s)": "{:.3f}",
-            }),
+            }, na_rep="—"),
             use_container_width=True,
             hide_index=True,
         )
 
         # ─── Detailed Results Per Model ──────────────────────────
         st.markdown("---")
-        st.markdown("### 🔍 Detailed Results")
+        st.markdown("### 🔍 Detailed Evaluation & Research Charts")
 
         tabs = st.tabs([f"{'🏆 ' if i == 0 else ''}{name}" for i, name in enumerate(
             sorted(results.keys(), key=lambda x: results[x]["metrics"]["f1"], reverse=True)
@@ -154,20 +162,25 @@ if selected_models:
                     "Precision": m["precision"],
                     "Recall": m["recall"],
                     "F1 Score": m["f1"],
-                    "ROC-AUC": m.get("roc_auc") or "N/A",
+                    "G-Mean": m.get("gmean", "N/A"),
+                    "ROC-AUC (Macro)": m.get("roc_auc") or "N/A",
                 })
 
+                # Row 1: Confusion Matrix & Feature Importance
                 col1, col2 = st.columns(2)
-
                 with col1:
-                    # Confusion Matrix
                     cm = np.array(m["confusion_matrix"])
                     fig_cm = plot_confusion_matrix(cm, m["class_names"])
                     st.plotly_chart(fig_cm, use_container_width=True)
 
                 with col2:
-                    # Feature importance (if available)
-                    if m.get("feature_importance"):
+                    if m.get("feature_importance_df") is not None:
+                        fig_fi = plot_feature_importance(
+                            m["feature_importance_df"],
+                            title=f"{model_name} — Feature Importance (% Kontribusi)"
+                        )
+                        st.plotly_chart(fig_fi, use_container_width=True)
+                    elif m.get("feature_importance"):
                         fig_fi = plot_feature_importance(
                             m["feature_importance"],
                             st.session_state.get("feature_names", [f"F{i}" for i in range(len(m["feature_importance"]))]),
@@ -177,8 +190,37 @@ if selected_models:
                     else:
                         st.info(f"{model_name} does not provide feature importances.")
 
-                # Classification Report
-                with st.expander("📝 Classification Report"):
+                # Row 2: Multi-class ROC Curve & Subgroup Gender Fairness
+                col3, col4 = st.columns(2)
+                with col3:
+                    if m.get("roc_curves"):
+                        fig_roc = plot_multiclass_roc_curve(
+                            m["roc_curves"],
+                            macro_auc=m.get("roc_auc"),
+                            title=f"{model_name} — Multi-Class ROC Curves"
+                        )
+                        st.plotly_chart(fig_roc, use_container_width=True)
+                    else:
+                        st.info("ROC curves are not available for this model.")
+
+                with col4:
+                    if m.get("subgroup_df") is not None:
+                        fig_sg = plot_subgroup_comparison(
+                            m["subgroup_df"],
+                            title=f"{model_name} — Evaluasi Subkelompok Gender (Fairness)"
+                        )
+                        st.plotly_chart(fig_sg, use_container_width=True)
+                    else:
+                        st.info("Subgroup gender evaluation data is not available.")
+
+                # Subgroup details table & Classification report
+                with st.expander("📊 Detail Evaluasi Subkelompok Gender (Pria vs Wanita)"):
+                    if m.get("subgroup_df") is not None:
+                        st.dataframe(m["subgroup_df"], use_container_width=True, hide_index=True)
+                    else:
+                        st.write("Data subgrup tidak tersedia.")
+
+                with st.expander("📝 Classification Report Lengkap"):
                     st.code(m["classification_report"])
 
         # Store best model
@@ -186,7 +228,7 @@ if selected_models:
         st.session_state["best_model"] = results[best_name]["pipeline"]
         st.session_state["best_model_name"] = best_name
 
-        st.success(f"🏆 Best model: **{best_name}** with F1-Macro **{results[best_name]['metrics']['f1']:.4f}** (Accuracy: **{results[best_name]['metrics']['accuracy']:.4f}**)")
+        st.success(f"🏆 Best model: **{best_name}** with F1-Macro **{results[best_name]['metrics']['f1']:.4f}** (Accuracy: **{results[best_name]['metrics']['accuracy']:.4f}**, G-Mean: **{results[best_name]['metrics'].get('gmean', 0.0):.4f}**)")
 
 else:
     st.info("👈 Select one or more models from the sidebar to begin training.")

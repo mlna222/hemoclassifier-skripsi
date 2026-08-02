@@ -18,22 +18,28 @@ def _hash_password(password, salt=None):
 
 
 def seed_default_users():
-    """Create default admin and medis accounts if they don't exist."""
+    """Create default admin and tenaga medis accounts if they don't exist, and clean up deprecated roles."""
     conn = get_connection()
-    existing = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    if existing == 0:
-        defaults = [
-            ("admin", "admin123", "Admin Sistem", "Administrator"),
-            ("medis", "medis123", "Tenaga Medis", "Tenaga Medis"),
-        ]
-        for username, password, role, full_name in defaults:
+    # Clean up any deprecated accounts from previous sessions
+    conn.execute("DELETE FROM users WHERE username = 'dokter_ahmad' OR role LIKE '%Dokter%'")
+    
+    defaults = [
+        ("admin", "admin123", "Admin Sistem", "Administrator"),
+        ("medis", "medis123", "Tenaga Medis", "Tenaga Medis"),
+    ]
+    for username, password, role, full_name in defaults:
+        exists = conn.execute("SELECT COUNT(*) FROM users WHERE username = ?", (username,)).fetchone()[0]
+        if exists == 0:
             hashed, salt = _hash_password(password)
             conn.execute(
                 "INSERT INTO users (username, password_hash, salt, role, full_name) VALUES (?, ?, ?, ?, ?)",
                 (username, hashed, salt, role, full_name),
             )
-        conn.commit()
+    conn.commit()
     conn.close()
+
+
+init_auth_db = seed_default_users
 
 
 def login_user(username, password):
@@ -52,6 +58,9 @@ def login_user(username, password):
     if hashed == user["password_hash"]:
         return user
     return None
+
+
+authenticate_user = login_user
 
 
 def check_auth():
